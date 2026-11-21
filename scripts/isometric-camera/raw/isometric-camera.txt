@@ -1,0 +1,63 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+
+local CAMERA_DISTANCE = 57
+local CAMERA_HEIGHT = 35
+local HEIGHT_OFFSET = 2
+local FIELD_OF_VIEW = 30
+local FOLLOW_SPEED = 14
+
+local cameraPosition
+local camera = workspace.CurrentCamera
+
+local function updateCamera(dt)
+	camera = workspace.CurrentCamera
+
+	if not camera then
+		return
+	end
+
+	camera.CameraType = Enum.CameraType.Scriptable
+	camera.FieldOfView = FIELD_OF_VIEW
+
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+
+	if not root then
+		cameraPosition = nil
+		return
+	end
+
+	local targetPosition = root.Position + Vector3.new(0, HEIGHT_OFFSET, 0)
+
+	if not cameraPosition then
+		cameraPosition = targetPosition
+	else
+		local alpha = 1 - math.exp(-FOLLOW_SPEED * dt)
+		cameraPosition = cameraPosition:Lerp(targetPosition, alpha)
+	end
+
+	local offset = Vector3.new(
+		CAMERA_DISTANCE,
+		CAMERA_HEIGHT,
+		CAMERA_DISTANCE
+	)
+
+	local position = cameraPosition + offset
+
+	camera.CFrame = CFrame.lookAt(position, cameraPosition)
+	camera.Focus = CFrame.new(cameraPosition)
+end
+
+RunService:UnbindFromRenderStep("IsometricCam")
+
+RunService:BindToRenderStep(
+	"IsometricCam",
+	Enum.RenderPriority.Camera.Value + 1,
+	updateCamera
+)
+
+script.Destroying:Connect(function()
+	RunService:UnbindFromRenderStep("IsometricCam")
+end)
