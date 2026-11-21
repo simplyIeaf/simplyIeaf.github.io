@@ -1151,6 +1151,17 @@
       "size": 36883,
       "created": "2026-10-17T06:42:11.357Z",
       "updated": "2026-10-17T06:42:11.357Z"
+    },
+    "Isometric Camera": {
+      "title": "Isometric Camera",
+      "displayTitle": "Isometric Camera",
+      "visibility": "PUBLIC",
+      "description": "",
+      "expiration": null,
+      "filename": "isometric-camera.txt",
+      "size": 1383,
+      "created": "2026-11-21T16:02:41.922Z",
+      "updated": "2026-11-21T16:02:41.922Z"
     }
   },
   "bots": {
