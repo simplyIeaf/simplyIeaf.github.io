@@ -1067,13 +1067,13 @@
     "Dynamic Weather System LocalScript": {
       "title": "Dynamic Weather System LocalScript",
       "displayTitle": "Dynamic Weather System LocalScript",
-      "visibility": "UNLISTED",
+      "visibility": "PUBLIC",
       "description": "Place in StarterGui",
       "expiration": null,
       "filename": "dynamic-weather-system-localscript.txt",
       "size": 25052,
       "created": "2026-09-05T11:06:15.446Z",
-      "updated": "2026-09-05T11:06:15.456Z"
+      "updated": "2026-12-06T23:25:29.917Z"
     },
     "Dynamic Weather System ServerScript": {
       "title": "Dynamic Weather System ServerScript",
