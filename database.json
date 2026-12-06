@@ -1144,13 +1144,13 @@
     "Better Main Menu": {
       "title": "Better Main Menu",
       "displayTitle": "Better Main Menu",
-      "visibility": "UNLISTED",
+      "visibility": "PUBLIC",
       "description": "",
       "expiration": null,
       "filename": "better-main-menu.txt",
       "size": 36883,
       "created": "2026-10-17T06:42:11.357Z",
-      "updated": "2026-10-17T06:42:11.357Z"
+      "updated": "2026-12-06T23:24:00.932Z"
     },
     "Isometric Camera": {
       "title": "Isometric Camera",
