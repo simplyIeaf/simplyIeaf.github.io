@@ -1100,13 +1100,13 @@
     "Global Music Panel ServerScript": {
       "title": "Global Music Panel ServerScript",
       "displayTitle": "Global Music Panel ServerScript",
-      "visibility": "UNLISTED",
+      "visibility": "PUBLIC",
       "description": "",
       "expiration": null,
       "filename": "global-music-panel-serverscript.txt",
       "size": 3040,
       "created": "2026-09-10T07:22:14.666Z",
-      "updated": "2026-09-10T07:22:14.667Z"
+      "updated": "2026-12-06T23:24:27.774Z"
     },
     "Anti-Cheat System": {
       "title": "Anti-Cheat System",
