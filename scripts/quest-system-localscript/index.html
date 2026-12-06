@@ -52,42 +52,6 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-lua.min.js"></script>
-    <script>
-        const filename = 'quest-system-localscript.txt';
-        const scriptId = 'quest-system-localscript';
-        
-        async function loadScript() {
-            try {
-                const res = await fetch(`raw/${filename}`);
-                const code = await res.text();
-                document.getElementById('code-display').textContent = code;
-                Prism.highlightAll();
-            } catch(e) {
-                document.getElementById('code-display').textContent = '-- Error loading source';
-            }
-        }
-        
-        function copyScript(btn) {
-            const code = document.getElementById('code-display').textContent;
-            navigator.clipboard.writeText(code).then(() => {
-                const original = btn.innerText;
-                btn.innerText = 'Copied!';
-                setTimeout(() => btn.innerText = original, 2000);
-            });
-        }
-        
-        function downloadScript() {
-            const code = document.getElementById('code-display').textContent;
-            const element = document.createElement('a');
-            element.setAttribute('href', 'data:text/plain;charset=utf-8,' + encodeURIComponent(code));
-            element.setAttribute('download', filename);
-            element.style.display = 'none';
-            document.body.appendChild(element);
-            element.click();
-            document.body.removeChild(element);
-        }
-        
-        loadScript();
-    </script>
+    <script src="../../viewer.js" data-filename="quest-system-localscript.txt" data-script-id="quest-system-localscript" data-source="local"></script>
 </body>
 </html>

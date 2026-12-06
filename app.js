@@ -57,6 +57,7 @@ const utils = {
         if (!title || title.trim().length === 0) return 'Title is required';
         if (title.length > 100) return 'Title must be less than 100 characters';
         const sanitized = this.sanitizeTitle(title);
+        if (!sanitized) return 'Title must contain at least one letter or number';
         if (sanitized.includes('..') || sanitized.includes('/') || sanitized.includes('\\')) {
             return 'Invalid title characters';
         }
@@ -125,12 +126,18 @@ const app = {
     fuse: null,
     fuseItems: null,
     scheduledTimers: {},
+    dbFromCache: false,
+    cachedRaw: null,
+    cleanSnapshot: null,
+    loadFailurePlaceholder: null,
+    draftTimer: null,
     
     async init() {
         try {
             const savedSort = localStorage.getItem('script_sort');
             if (savedSort) this.sortMode = savedSort;
         } catch(e) {}
+        this.renderFromCache();
         const sessionValid = await this.loadSession();
         await this.loadDatabase();
         await this.handleRouting();
@@ -139,6 +146,8 @@ const app = {
         this.debouncedRender = utils.debounce(() => this.renderList(), 120);
         this.debouncedUpdateSuggestions = utils.debounce(() => this.updateSuggestions(), 80);
         this.initEventListeners();
+        this.initEditorGuards();
+        this.initAdminKeyboard();
         
         window.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
@@ -164,6 +173,190 @@ const app = {
         this.startBotScheduler();
 
         this.refreshIcons();
+    },
+
+    initEditorGuards() {
+        const editorTab = document.getElementById('admin-tab-editor');
+        if (editorTab) {
+            editorTab.addEventListener('input', () => this.saveDraftSoon());
+            editorTab.addEventListener('change', () => this.saveDraftSoon());
+        }
+        window.addEventListener('beforeunload', (e) => {
+            this.saveDraft();
+            if (this.isEditingDirty()) {
+                e.preventDefault();
+                e.returnValue = '';
+            }
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) this.saveDraft();
+        });
+    },
+
+    initAdminKeyboard() {
+        ['admin-list', 'bots-list'].forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('keydown', (e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('admin-item')) {
+                    e.preventDefault();
+                    e.target.click();
+                }
+            });
+        });
+    },
+
+    editorSnapshot() {
+        const value = (id) => {
+            const el = document.getElementById(id);
+            return el ? el.value : '';
+        };
+        return JSON.stringify([value('edit-title'), value('edit-visibility'), value('edit-desc'), value('edit-expiration'), this.getEditorCode()]);
+    },
+
+    markEditorClean() {
+        this.cleanSnapshot = this.editorSnapshot();
+    },
+
+    isEditorVisible() {
+        const tab = document.getElementById('admin-tab-editor');
+        const view = document.getElementById('view-admin');
+        return !!tab && tab.style.display === 'block' && !!view && view.style.display !== 'none';
+    },
+
+    isEditingDirty() {
+        return !!this.currentEditingId && this.isEditorVisible() && this.cleanSnapshot !== null && this.editorSnapshot() !== this.cleanSnapshot;
+    },
+
+    saveDraftSoon() {
+        if (this.currentEditingId || !this.currentUser) return;
+        clearTimeout(this.draftTimer);
+        this.draftTimer = setTimeout(() => this.saveDraft(), 700);
+    },
+
+    saveDraft() {
+        if (this.currentEditingId || !this.currentUser || !this.isEditorVisible()) return;
+        const snapshot = this.editorSnapshot();
+        try {
+            if (snapshot === JSON.stringify(['', 'PUBLIC', '', '', ''])) {
+                localStorage.removeItem('draft_new_script');
+            } else {
+                localStorage.setItem('draft_new_script', snapshot);
+            }
+        } catch(e) {}
+    },
+
+    clearDraft() {
+        clearTimeout(this.draftTimer);
+        try { localStorage.removeItem('draft_new_script'); } catch(e) {}
+    },
+
+    restoreDraft() {
+        let raw = null;
+        try { raw = localStorage.getItem('draft_new_script'); } catch(e) {}
+        if (!raw) return false;
+        let draft;
+        try { draft = JSON.parse(raw); } catch(e) { return false; }
+        if (!Array.isArray(draft) || draft.length !== 5) return false;
+        const set = (id, value) => {
+            const el = document.getElementById(id);
+            if (el) el.value = value;
+        };
+        set('edit-title', String(draft[0] || ''));
+        if (['PUBLIC', 'PRIVATE', 'UNLISTED'].includes(draft[1])) set('edit-visibility', draft[1]);
+        set('edit-desc', String(draft[2] || ''));
+        set('edit-expiration', String(draft[3] || ''));
+        this.setEditorCode(String(draft[4] || ''));
+        this.showToast('Restored your unsaved draft', 'info');
+        return true;
+    },
+
+    async confirmAction(title, text, confirmText = 'Confirm') {
+        if (typeof Swal !== 'undefined') {
+            const result = await Swal.fire({
+                title,
+                text,
+                showCancelButton: true,
+                confirmButtonText: confirmText,
+                cancelButtonText: 'Cancel'
+            });
+            return result.isConfirmed;
+        }
+        return confirm(`${title}\n${text}`);
+    },
+
+    async describeApiError(res, fallback) {
+        let detail = '';
+        try {
+            const data = await res.clone().json();
+            detail = data && data.message ? String(data.message) : '';
+        } catch(e) {}
+        if (res.status === 409) return 'The database changed on GitHub since you loaded it. Reload the page and try again.';
+        if (res.status === 401) return 'Your GitHub token is invalid or expired. Log in again.';
+        if (res.status === 403) return /rate limit/i.test(detail) ? 'GitHub rate limit reached. Try again in a minute.' : 'GitHub refused the request. Check that your token can write to this repo.';
+        if (res.status === 404) return `${fallback} (not found, check the repo and token access)`;
+        if (res.status === 422) return `${fallback} (GitHub rejected the data${detail ? ': ' + detail : ''})`;
+        return `${fallback} (${res.status}${detail ? ': ' + detail : ''})`;
+    },
+
+    async fetchRemoteDatabase() {
+        try {
+            const url = `https://api.github.com/repos/${CONFIG.user}/${CONFIG.repo}/contents/database.json?t=${CONFIG.cacheBuster()}`;
+            const res = await fetch(url, { headers: { 'Authorization': `token ${this.token}` } });
+            if (!res.ok) return null;
+            const file = await res.json();
+            const db = JSON.parse(utils.safeAtob(file.content));
+            if (!db.scripts) db.scripts = {};
+            if (!db.bots) db.bots = {};
+            return { db, sha: file.sha };
+        } catch(e) {
+            return null;
+        }
+    },
+
+    findTitleConflict(title, newId, ignoreKey) {
+        const scripts = (this.db && this.db.scripts) || {};
+        for (const key of Object.keys(scripts)) {
+            if (key === ignoreKey) continue;
+            if (key === title || utils.sanitizeTitle(key) === newId) return key;
+        }
+        return null;
+    },
+
+    readDbCache() {
+        try { return localStorage.getItem('db_cache_v1'); } catch(e) { return null; }
+    },
+
+    writeDbCache(content) {
+        try { localStorage.setItem('db_cache_v1', content); } catch(e) {}
+    },
+
+    renderFromCache() {
+        if (this.db) return;
+        const raw = this.readDbCache();
+        if (!raw) return;
+        try {
+            const db = JSON.parse(raw);
+            if (!db || typeof db.scripts !== 'object' || db.scripts === null) return;
+            if (!db.bots) db.bots = {};
+            this.db = db;
+            this.dbFromCache = true;
+            this.cachedRaw = raw;
+            this.buildSearchIndex();
+            this.renderList();
+        } catch(e) {
+            this.db = null;
+            this.dbFromCache = false;
+        }
+    },
+
+    fuseSearch(q) {
+        if (!this.fuse) return null;
+        if (this._fuseQuery === q && this._fuseResult) return this._fuseResult;
+        const result = this.fuse.search(q);
+        this._fuseQuery = q;
+        this._fuseResult = result;
+        return result;
     },
 
     startSessionRefresh() {
@@ -219,7 +412,7 @@ const app = {
         
         let matches;
         if (this.fuse) {
-            matches = this.fuse.search(q).map(r => r.item).slice(0, 8);
+            matches = this.fuseSearch(q).map(r => r.item).slice(0, 8);
         } else {
             matches = scripts
                 .filter(s => s.title.toLowerCase().includes(q))
@@ -493,8 +686,8 @@ const app = {
         }
     },
 
-    logout(silent = false) {
-        if (!silent && !confirm('Are you sure you want to logout?')) {
+    async logout(silent = false) {
+        if (!silent && !(await this.confirmAction('Log out?', 'You will need your token to log back in.', 'Log out'))) {
             return;
         }
         
@@ -596,6 +789,10 @@ const app = {
                 this.db = JSON.parse(content);
                 if (!this.db.scripts) this.db.scripts = {};
                 if (!this.db.bots) this.db.bots = {};
+                const unchanged = this.dbFromCache && this.cachedRaw === content && !this.currentUser;
+                this.dbFromCache = false;
+                this.cachedRaw = content;
+                this.writeDbCache(content);
 
                 Object.keys(this.scheduledTimers).forEach(id => clearTimeout(this.scheduledTimers[id]));
                 this.scheduledTimers = {};
@@ -606,9 +803,15 @@ const app = {
                     }
                 });
                 
+                if (unchanged) {
+                    this.buildSearchIndex();
+                    return;
+                }
+                
             } catch(parseError) {
                 console.error('Database parse error:', parseError);
                 this.db = { scripts: {}, bots: {} };
+                this.dbFromCache = false;
             }
             
             this.buildSearchIndex();
@@ -620,7 +823,7 @@ const app = {
             const list = document.getElementById('admin-list');
             if (list) {
                 list.innerHTML = `<div class="empty-admin-state">
-                    <p style="color:var(--color-danger)">Error: ${e.message}</p>
+                    <p style="color:var(--color-danger)">Error: ${utils.escapeHtml(e.message)}</p>
                     <button class="btn btn-sm" onclick="app.loadDatabase()" style="margin-top:10px">Retry</button>
                 </div>`;
             }
@@ -658,6 +861,7 @@ const app = {
     },
 
     commitDatabase(message) {
+        if (this.dbFromCache) return Promise.reject(new Error('Still loading the database, try again in a moment'));
         return fetch(`https://api.github.com/repos/${CONFIG.user}/${CONFIG.repo}/contents/database.json`, {
             method: 'PUT',
             headers: {
@@ -894,6 +1098,8 @@ const app = {
     },
 
     buildSearchIndex() {
+        this._fuseQuery = null;
+        this._fuseResult = null;
         try {
             if (typeof Fuse !== 'undefined' && this.db) {
                 const items = Object.entries(this.db.scripts || {}).map(([title, data]) => ({ title, ...data }));
@@ -923,7 +1129,7 @@ const app = {
         const q = query.trim().toLowerCase();
         if (!q) return null;
         try {
-            return new Set(this.fuse.search(q).map(r => r.item.title));
+            return new Set(this.fuseSearch(q).map(r => r.item.title));
         } catch (e) {
             return null;
         }
@@ -1072,15 +1278,22 @@ const app = {
         this.renderList();
     },
 
-    async switchAdminTab(tab) {
+    async switchAdminTab(tab, opts = {}) {
         if (!this.requireLogin()) {
             location.hash = '';
-            return;
+            return false;
+        }
+        if (!opts.force && this.isEditingDirty()) {
+            const leave = await this.confirmAction('Discard changes?', 'You have unsaved changes to this script.', 'Discard');
+            if (!leave) return false;
+            this.markEditorClean();
         }
         const authValid = await this.validateAdminAccess();
-        if (!authValid) return;
+        if (!authValid) return false;
         
         this.renderAdminTab(tab);
+        if (tab === 'create' && !opts.skipDraft) this.restoreDraft();
+        return true;
     },
 
     renderAdminTab(tab) {
@@ -1130,7 +1343,7 @@ const app = {
             const updated = s.updated ? new Date(s.updated).toLocaleDateString() : new Date(s.created).toLocaleDateString();
             const expired = utils.isExpired(s);
             const expDate = expired ? `Expired ${new Date(s.expiration).toLocaleDateString()}` : `Updated ${updated}`;
-            return `<div class="admin-item" data-script-title="${utils.escapeAttr(s.title)}" onclick="app.populateEditor(this.getAttribute('data-script-title'))">
+            return `<div class="admin-item" role="button" tabindex="0" data-script-title="${utils.escapeAttr(s.title)}" onclick="app.populateEditor(this.getAttribute('data-script-title'))">
                 <div class="admin-item-left">
                     <strong>${utils.escapeHtml(s.title)}</strong>
                     <div class="admin-meta">
@@ -1168,7 +1381,7 @@ const app = {
             else if (b.sent) { status = 'Sent'; statusClass = 'status-sent'; timeInfo = `Sent: ${new Date(b.sentTime).toLocaleString()}`; } 
             else if (b.scheduled) { status = 'Scheduled'; statusClass = 'status-scheduled'; timeInfo = `Scheduled: ${utils.formatDisplayTime(b.scheduledTime, b.timezone)}`; }
             
-            return `<div class="admin-item" data-bot-id="${b.id}" onclick="app.populateBotEditor('${b.id}')">
+            return `<div class="admin-item" role="button" tabindex="0" data-bot-id="${b.id}" onclick="app.populateBotEditor('${b.id}')">
                 <div class="admin-item-left">
                     <strong>${utils.escapeHtml(b.title)}</strong>
                     <div class="admin-meta">
@@ -1334,8 +1547,6 @@ const app = {
             if (!script) throw new Error('Script not found');
             
             const scriptId = utils.sanitizeTitle(scriptTitle);
-            await this.deleteScriptFiles(scriptId, script.filename);
-            
             delete this.db.scripts[scriptTitle];
             
             const dbRes = await this.commitDatabase(`Remove ${scriptTitle}`);
@@ -1343,10 +1554,15 @@ const app = {
             if (dbRes.ok) {
                 const newDbData = await dbRes.json();
                 this.dbSha = newDbData.content.sha;
+                await this.deleteScriptFiles(scriptId, script.filename);
                 this.showToast('Script deleted', 'success');
                 await this.loadDatabase();
+                if (this.currentEditingId === scriptTitle) {
+                    this.resetEditor();
+                    await this.switchAdminTab('list', { force: true });
+                }
             } else {
-                throw new Error('Failed to update database');
+                throw new Error(await this.describeApiError(dbRes, 'Failed to update database'));
             }
             
         } catch(e) {
@@ -1431,6 +1647,7 @@ const app = {
         const editExpiration = document.getElementById('edit-expiration');
         if (editExpiration) editExpiration.value = '';
         
+        this.loadFailurePlaceholder = null;
         this.setEditorCode('');
         
         const saveBtn = document.querySelector('.editor-actions .btn:last-child');
@@ -1446,6 +1663,7 @@ const app = {
         this.originalTitle = null;
         this.originalScriptId = null;
         this.pendingEditorCode = null;
+        this.markEditorClean();
     },
 
     resetBotEditor() {
@@ -1476,8 +1694,8 @@ const app = {
         if (!this.currentUser || !this.db || !this.db.scripts[title]) return;
         const s = this.db.scripts[title];
         
-        await this.switchAdminTab('create');
-        if (!this.currentUser) return;
+        const switched = await this.switchAdminTab('create', { skipDraft: true });
+        if (!switched || !this.currentUser) return;
 
         this.currentEditingId = title;
         this.originalTitle = title;
@@ -1495,10 +1713,14 @@ const app = {
         
         const result = await this.loadScriptContent(s);
         if (result.ok) {
+            this.loadFailurePlaceholder = null;
             this.setEditorCode(result.code);
         } else {
-            this.setEditorCode(this.describeLoadError(result.status, s));
+            const message = this.describeLoadError(result.status, s);
+            this.loadFailurePlaceholder = message;
+            this.setEditorCode(message);
         }
+        this.markEditorClean();
         
         const saveBtn = document.querySelector('.editor-actions .btn:last-child');
         if (saveBtn) saveBtn.textContent = 'Update Script';
@@ -1525,8 +1747,8 @@ const app = {
             return;
         }
         
-        await this.switchAdminTab('create-bot');
-        if (!this.currentUser) return;
+        const switched = await this.switchAdminTab('create-bot');
+        if (!switched || !this.currentUser) return;
         this.currentBotId = botId;
         
         document.getElementById('bot-editor-heading').textContent = `Edit Bot: ${bot.title}`;
@@ -1588,6 +1810,21 @@ const app = {
         const newScriptId = utils.sanitizeTitle(title);
         const filename = newScriptId + '.txt';
         
+        if (isEditing && this.loadFailurePlaceholder && code === this.loadFailurePlaceholder) {
+            this.showToast('The original script could not be loaded, so saving is blocked. Reopen the script and try again.', 'error');
+            this.actionInProgress = false;
+            return;
+        }
+        
+        if (!isEditing || newScriptId !== this.originalScriptId || title !== this.originalTitle) {
+            const clash = this.findTitleConflict(title, newScriptId, isEditing ? this.originalTitle : null);
+            if (clash) {
+                this.showToast(`A script named "${clash}" already exists`, 'error');
+                this.actionInProgress = false;
+                return;
+            }
+        }
+        
         saveBtn.disabled = true;
         saveBtn.textContent = isEditing ? 'Updating...' : 'Publishing...';
         
@@ -1609,24 +1846,57 @@ const app = {
                 updated: new Date().toISOString()
             };
             
+            const renamed = isEditing && !!this.originalScriptId && this.originalScriptId !== newScriptId;
+            const oldKey = this.originalTitle;
+            const oldEntry = isEditing && this.db.scripts[oldKey] ? this.db.scripts[oldKey] : null;
+            const oldFilename = (oldEntry && oldEntry.filename) || `${this.originalScriptId}.txt`;
+            const oldScriptId = this.originalScriptId;
+            
             await this.createScriptFiles(newScriptId, filename, code, isEditing, this.originalScriptId, title);
-            if (isEditing && this.originalTitle && this.originalTitle !== title) {
-                delete this.db.scripts[this.originalTitle];
+            
+            const applyChange = () => {
+                if (isEditing && oldKey && oldKey !== title) {
+                    delete this.db.scripts[oldKey];
+                }
+                this.db.scripts[title] = scriptData;
+            };
+            applyChange();
+            
+            const message = `${isEditing ? 'Update' : 'Add'} ${title}`;
+            let dbRes = await this.commitDatabase(message);
+            
+            if (dbRes.status === 409 || dbRes.status === 422) {
+                const remote = await this.fetchRemoteDatabase();
+                if (remote) {
+                    this.db = remote.db;
+                    this.dbSha = remote.sha;
+                    applyChange();
+                    dbRes = await this.commitDatabase(message);
+                }
             }
-            this.db.scripts[title] = scriptData;
             
-            const dbRes = await this.commitDatabase(`${isEditing ? 'Update' : 'Add'} ${title}`);
-            
-            if (!dbRes.ok) throw new Error('Failed to update database');
+            if (!dbRes.ok) {
+                if (!isEditing || renamed) {
+                    await this.deleteScriptFiles(newScriptId, filename);
+                }
+                throw new Error(await this.describeApiError(dbRes, 'Failed to update database'));
+            }
             
             const newDbData = await dbRes.json();
             this.dbSha = newDbData.content.sha;
+            
+            if (renamed) {
+                await this.deleteScriptFiles(oldScriptId, oldFilename);
+            }
             
             this.showToast(`${isEditing ? 'Updated' : 'Published'} successfully!`, 'success');
             
             this.currentEditingId = title;
             this.originalTitle = title;
             this.originalScriptId = newScriptId;
+            this.loadFailurePlaceholder = null;
+            this.markEditorClean();
+            if (!isEditing) this.clearDraft();
             
             document.getElementById('editor-heading').textContent = `Edit: ${title}`;
             saveBtn.textContent = 'Update Script';
@@ -1714,55 +1984,9 @@ const app = {
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-lua.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.462.0/dist/umd/lucide.min.js"></script>
-    <script>
-        const filename = '${filename}';
-        const scriptId = '${scriptId}';
-        const rawBaseUrl = 'https://raw.githubusercontent.com/${CONFIG.user}/${CONFIG.repo}/refs/heads/${CONFIG.branch}/scripts/${scriptId}/raw';
-        
-        async function loadScript() {
-            try {
-                const res = await fetch(rawBaseUrl + '/' + filename);
-                const code = await res.text();
-                document.getElementById('code-display').textContent = code;
-                Prism.highlightAll();
-            } catch(e) {
-                document.getElementById('code-display').textContent = '-- Error loading source';
-            }
-        }
-        
-        function copyScript(btn) {
-            const code = document.getElementById('code-display').textContent;
-            navigator.clipboard.writeText(code).then(() => {
-                const original = btn.innerText;
-                btn.innerText = 'Copied!';
-                setTimeout(() => btn.innerText = original, 2000);
-            });
-        }
-        
-        function downloadScript() {
-            const code = document.getElementById('code-display').textContent;
-            const element = document.createElement('a');
-            element.setAttribute('href', 'data:text/plain;charset=utf-8,' + encodeURIComponent(code));
-            element.setAttribute('download', filename);
-            element.style.display = 'none';
-            document.body.appendChild(element);
-            element.click();
-            document.body.removeChild(element);
-        }
-        
-        loadScript();
-        
-        if (typeof lucide !== 'undefined') {
-            lucide.createIcons();
-        }
-    </script>
+    <script src="../../viewer.js" data-filename="${filename}" data-script-id="${scriptId}" data-source="github"></script>
 </body>
 </html>`;
-        
-        if (isEditing && oldScriptId && oldScriptId !== scriptId) {
-            const oldEntry = this.db && this.db.scripts ? this.db.scripts[this.originalTitle] : null;
-            await this.deleteScriptFiles(oldScriptId, (oldEntry && oldEntry.filename) || `${oldScriptId}.txt`);
-        }
         
         await this.createOrUpdateFile(indexPath, scriptViewerHTML, 'text/html');
         await this.createOrUpdateFile(rawFilePath, code, 'text/plain');
@@ -1794,11 +2018,24 @@ const app = {
             body: JSON.stringify(body)
         });
         
-        if (!putRes.ok) throw new Error(`Failed to create/update file ${path}`);
+        if (!putRes.ok) throw new Error(await this.describeApiError(putRes, `Failed to save ${path}`));
     },
 
     async handleRouting() {
+        if (this._ignoreHashChange) {
+            this._ignoreHashChange = false;
+            return;
+        }
         const hash = location.hash.slice(1);
+        if (hash !== 'admin' && this.isEditingDirty()) {
+            const leave = await this.confirmAction('Discard changes?', 'You have unsaved changes to this script.', 'Discard');
+            if (!leave) {
+                this._ignoreHashChange = true;
+                location.hash = 'admin';
+                return;
+            }
+            this.markEditorClean();
+        }
         document.querySelectorAll('.view-section').forEach(el => el.style.display = 'none');
         window.scrollTo(0, 0);
         
