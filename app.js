@@ -311,31 +311,35 @@ const app = {
         }
     },
     
-    initCodeMirror() {
-        if (window.cmEditor) return;
+    initEditor() {
+        if (window.codeEditor) return;
         const textarea = document.getElementById('edit-code');
-        if (textarea && typeof CodeMirror !== 'undefined') {
-            window.cmEditor = CodeMirror.fromTextArea(textarea, {
-                mode: 'lua',
-                theme: 'monokai',
-                lineNumbers: true,
-                lineWrapping: true,
-                matchBrackets: true,
-                indentUnit: 4
-            });
-            if (this.pendingEditorCode != null) {
-                window.cmEditor.setValue(this.pendingEditorCode);
-                this.pendingEditorCode = null;
-            }
+        if (textarea && typeof CodeEditor !== 'undefined') {
+            window.codeEditor = new CodeEditor(textarea, { maxLength: 100000 });
+        }
+        if (this.pendingEditorCode != null) {
+            this.setEditorCode(this.pendingEditorCode);
+            this.pendingEditorCode = null;
         }
     },
 
     setEditorCode(code) {
-        if (window.cmEditor) {
-            window.cmEditor.setValue(code);
+        if (window.codeEditor) {
+            window.codeEditor.setValue(code);
+            return;
+        }
+        const textarea = document.getElementById('edit-code');
+        if (textarea) {
+            textarea.value = code;
         } else {
             this.pendingEditorCode = code;
         }
+    },
+
+    getEditorCode() {
+        if (window.codeEditor) return window.codeEditor.getValue();
+        const textarea = document.getElementById('edit-code');
+        return textarea ? textarea.value : '';
     },
 
     async loadScriptContent(s) {
@@ -1098,10 +1102,8 @@ const app = {
             if (tab === 'create') {
                 this.resetEditor();
             }
-            this.initCodeMirror();
-            setTimeout(() => {
-                if (window.cmEditor) window.cmEditor.refresh();
-            }, 50);
+            this.initEditor();
+            if (window.codeEditor) window.codeEditor.refresh();
         }
         
         if (target) {
@@ -1429,7 +1431,7 @@ const app = {
         const editExpiration = document.getElementById('edit-expiration');
         if (editExpiration) editExpiration.value = '';
         
-        if (window.cmEditor) window.cmEditor.setValue('');
+        this.setEditorCode('');
         
         const saveBtn = document.querySelector('.editor-actions .btn:last-child');
         if (saveBtn) saveBtn.textContent = 'Publish';
@@ -1565,7 +1567,7 @@ const app = {
         
         const title = titleInput.value.trim();
         const visibility = visibilityInput.value;
-        const code = window.cmEditor ? window.cmEditor.getValue() : '';
+        const code = this.getEditorCode();
         const desc = descInput ? descInput.value.trim() : '';
         const expirationInput = document.getElementById('edit-expiration');
         const expiration = expirationInput && expirationInput.value
