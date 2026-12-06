@@ -1089,13 +1089,13 @@
     "Global Music Panel LocalScript": {
       "title": "Global Music Panel LocalScript",
       "displayTitle": "Global Music Panel LocalScript",
-      "visibility": "UNLISTED",
+      "visibility": "PUBLIC",
       "description": "Put inside of StarterGui",
       "expiration": null,
       "filename": "global-music-panel-localscript.txt",
       "size": 30282,
       "created": "2026-09-10T07:20:58.375Z",
-      "updated": "2026-09-10T07:20:58.389Z"
+      "updated": "2026-12-06T23:24:50.573Z"
     },
     "Global Music Panel ServerScript": {
       "title": "Global Music Panel ServerScript",
