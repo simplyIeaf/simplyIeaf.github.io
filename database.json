@@ -1162,6 +1162,17 @@
       "size": 1383,
       "created": "2026-11-21T16:02:41.922Z",
       "updated": "2026-11-21T16:02:41.922Z"
+    },
+    "test": {
+      "title": "test",
+      "displayTitle": "test",
+      "visibility": "PUBLIC",
+      "description": "",
+      "expiration": null,
+      "filename": "test.txt",
+      "size": 4,
+      "created": "2026-12-06T12:45:21.274Z",
+      "updated": "2026-12-06T12:45:21.274Z"
     }
   },
   "bots": {
