@@ -1162,6 +1162,17 @@
       "size": 1419,
       "created": "2026-11-21T16:02:41.922Z",
       "updated": "2026-12-06T20:32:14.407Z"
+    },
+    "Server Browser ServerScript": {
+      "title": "Server Browser ServerScript",
+      "displayTitle": "Server Browser ServerScript",
+      "visibility": "UNLISTED",
+      "description": "",
+      "expiration": null,
+      "filename": "server-browser-serverscript.txt",
+      "size": 5473,
+      "created": "2026-12-07T10:25:06.459Z",
+      "updated": "2026-12-07T10:25:06.459Z"
     }
   },
   "bots": {
