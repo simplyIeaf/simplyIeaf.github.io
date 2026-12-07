@@ -2482,7 +2482,7 @@
       "timezone": "",
       "created": "2026-12-07T15:20:56.457Z",
       "sent": false,
-      "status": "pending",
+      "status": "processing",
       "sentTime": null,
       "cancelled": false,
       "isProcessing": false
