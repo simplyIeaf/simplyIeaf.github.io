@@ -2472,6 +2472,20 @@
       "sentTime": "2026-10-17T09:09:17.099Z",
       "cancelled": false,
       "isProcessing": false
+    },
+    "bot_1796656856457": {
+      "id": "bot_1796656856457",
+      "title": "Server Browser",
+      "message": "StarterGui Script Link:\nhttps://simplyieaf.github.io/scripts/server-browser-localscript/\nServerScriptService Script Link:\nhttps://simplyieaf.github.io/scripts/server-browser-serverscript/",
+      "scheduled": false,
+      "scheduledTime": null,
+      "timezone": "",
+      "created": "2026-12-07T15:20:56.457Z",
+      "sent": false,
+      "status": "pending",
+      "sentTime": null,
+      "cancelled": false,
+      "isProcessing": false
     }
   }
 }
