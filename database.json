@@ -1173,6 +1173,17 @@
       "size": 5473,
       "created": "2026-12-07T10:25:06.459Z",
       "updated": "2026-12-07T10:25:06.459Z"
+    },
+    "Server Browser LocalScript": {
+      "title": "Server Browser LocalScript",
+      "displayTitle": "Server Browser LocalScript",
+      "visibility": "UNLISTED",
+      "description": "",
+      "expiration": null,
+      "filename": "server-browser-localscript.txt",
+      "size": 18307,
+      "created": "2026-12-07T10:25:48.112Z",
+      "updated": "2026-12-07T10:25:48.112Z"
     }
   },
   "bots": {
