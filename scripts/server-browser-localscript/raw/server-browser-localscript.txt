@@ -1,0 +1,628 @@
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local serverBrowserFolder = ReplicatedStorage:WaitForChild("ServerBrowser")
+local GetServers = serverBrowserFolder:WaitForChild("GetServers")
+local JoinServer = serverBrowserFolder:WaitForChild("JoinServer")
+
+local screenGui = script.Parent
+screenGui.ResetOnSpawn = true
+screenGui.IgnoreGuiInset = true
+
+local studTextureId = "rbxthumb://type=Asset&id=14905298664&w=150&h=150"
+local browserIconId = "rbxthumb://type=Asset&id=9692125179&w=150&h=150"
+local refreshIconId = "rbxthumb://type=Asset&id=122404692422803&w=150&h=150"
+
+local servers = {}
+local sortOrder = "Highest"
+local isRefreshing = false
+local isJoining = false
+local refreshDebounce = false
+local lastToggle = 0
+
+local camera = workspace.CurrentCamera
+
+local function addCorner(parent, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, radius)
+    corner.Parent = parent
+    return corner
+end
+
+local function addStroke(parent, thickness, color)
+    local stroke = Instance.new("UIStroke")
+    stroke.Thickness = thickness or 2
+    stroke.Color = color or Color3.new(0, 0, 0)
+    stroke.Parent = parent
+    return stroke
+end
+
+local function createLabel(parent, text, size, position, fontSize)
+    local label = Instance.new("TextLabel")
+    label.Size = size
+    label.Position = position
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.Font = Enum.Font.FredokaOne
+    label.TextSize = fontSize or 18
+    label.TextWrapped = false
+    label.Parent = parent
+    
+    return label
+end
+
+local function createButton(parent, text, size, position, color)
+    local button = Instance.new("TextButton")
+    button.Size = size
+    button.Position = position
+    button.BackgroundColor3 = color
+    button.BorderSizePixel = 0
+    button.Text = text
+    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.Font = Enum.Font.FredokaOne
+    button.TextSize = 16
+    button.AutoButtonColor = true
+    button.Parent = parent
+    
+    addCorner(button, 6)
+    addStroke(button, 2)
+    
+    return button
+end
+
+local function getTouchGuiDisplayOrder()
+    if not UserInputService.TouchEnabled then
+        return nil
+    end
+    
+    local touchGui = playerGui:FindFirstChild("TouchGui")
+    
+    if not touchGui then
+        touchGui = playerGui:WaitForChild("TouchGui", 3)
+    end
+    
+    if touchGui and touchGui:IsA("ScreenGui") then
+        return touchGui.DisplayOrder
+    end
+    
+    return nil
+end
+
+local function clearServerCards(serverList)
+    for _, child in ipairs(serverList:GetChildren()) do
+        if child:IsA("Frame") then
+            child:Destroy()
+        end
+    end
+end
+
+local function createServerCard(server, serverList)
+    local card = Instance.new("Frame")
+    card.Name = "Server_" .. string.sub(server.id, 1, 8)
+    card.Size = UDim2.new(0.94, 0, 0, 78)
+    card.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    card.BorderSizePixel = 0
+    card.LayoutOrder = #serverList:GetChildren() + 1
+    card.Parent = serverList
+    
+    addCorner(card, 8)
+    addStroke(card, 3)
+    
+    local serverTitle = createLabel(
+    card,
+    "Server " .. string.sub(server.id, 1, 8),
+    UDim2.new(0.53, -10, 0, 30),
+    UDim2.new(0, 15, 0, 9),
+    19
+    )
+    
+    serverTitle.TextXAlignment = Enum.TextXAlignment.Left
+    serverTitle.TextTruncate = Enum.TextTruncate.AtEnd
+    
+    local playerCount = createLabel(
+    card,
+    server.players .. " / " .. server.maxPlayers .. " Players",
+    UDim2.new(0.53, -10, 0, 23),
+    UDim2.new(0, 15, 0, 42),
+    14
+    )
+    
+    playerCount.TextColor3 = Color3.fromRGB(180, 180, 180)
+    playerCount.TextXAlignment = Enum.TextXAlignment.Left
+    
+    local joinButton = createButton(
+    card,
+    server.isCurrent and "Current" or "Join",
+    UDim2.new(0, 105, 0, 40),
+    UDim2.new(1, -120, 0.5, 0),
+    server.isCurrent and Color3.fromRGB(85, 85, 85) or Color3.fromRGB(40, 200, 40)
+    )
+    
+    joinButton.AnchorPoint = Vector2.new(0, 0.5)
+    
+    joinButton.Activated:Connect(function()
+        if isJoining then
+            return
+        end
+        
+        isJoining = true
+        
+        local success, result = pcall(function()
+            return JoinServer:InvokeServer(server.id)
+        end)
+        
+        if not success or not result then
+            isJoining = false
+        end
+    end)
+    
+    return card
+end
+
+local function renderServers(serverList)
+    clearServerCards(serverList)
+    
+    table.sort(servers, function(a, b)
+        if a.players == b.players then
+            return a.id < b.id
+        end
+        
+        if sortOrder == "Highest" then
+            return a.players > b.players
+        end
+        
+        return a.players < b.players
+    end)
+    
+    for _, server in ipairs(servers) do
+        createServerCard(server, serverList)
+    end
+end
+
+local function refreshServers(serverList, refreshButton)
+    if isRefreshing or isJoining then
+        return
+    end
+    
+    isRefreshing = true
+    refreshButton.ImageTransparency = 0.4
+    
+    local success, result, message = pcall(function()
+        return GetServers:InvokeServer(sortOrder)
+    end)
+    
+    if success and result and type(message) == "table" then
+        servers = message
+        renderServers(serverList)
+    end
+    
+    refreshButton.ImageTransparency = 0
+    isRefreshing = false
+end
+
+local function startRefreshDebounce(refreshButton)
+    if refreshDebounce then
+        return false
+    end
+    
+    refreshDebounce = true
+    refreshButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+    
+    task.delay(5, function()
+        refreshDebounce = false
+        
+        if refreshButton and refreshButton.Parent then
+            refreshButton.BackgroundColor3 = Color3.fromRGB(40, 200, 40)
+        end
+    end)
+    
+    return true
+end
+
+local function buildBrowserUI(parent)
+    local main = Instance.new("Frame")
+    main.Name = "ServerBrowserFrame"
+    main.Size = UDim2.new(0, 620, 0, 560)
+    main.AnchorPoint = Vector2.new(0.5, 0.5)
+    main.Position = UDim2.new(0.5, 0, 0.5, 0)
+    main.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    main.Visible = false
+    main.ClipsDescendants = true
+    main.Parent = parent
+    
+    addStroke(main, 4)
+    
+    local bgStuds = Instance.new("ImageLabel")
+    bgStuds.Size = UDim2.new(1, 0, 1, 0)
+    bgStuds.BackgroundTransparency = 1
+    bgStuds.Image = studTextureId
+    bgStuds.ImageColor3 = Color3.fromRGB(40, 40, 40)
+    bgStuds.ImageTransparency = 0.5
+    bgStuds.ScaleType = Enum.ScaleType.Tile
+    bgStuds.TileSize = UDim2.new(0, 50, 0, 50)
+    bgStuds.Parent = main
+    
+    local topBar = Instance.new("Frame")
+    topBar.Size = UDim2.new(1, 0, 0, 50)
+    topBar.BackgroundColor3 = Color3.fromRGB(35, 150, 55)
+    topBar.BorderSizePixel = 0
+    topBar.ZIndex = 10
+    topBar.Parent = main
+    
+    local topStuds = Instance.new("ImageLabel")
+    topStuds.Size = UDim2.new(1, 0, 1, 0)
+    topStuds.BackgroundTransparency = 1
+    topStuds.Image = studTextureId
+    topStuds.ImageColor3 = Color3.fromRGB(25, 90, 35)
+    topStuds.ImageTransparency = 0.35
+    topStuds.ScaleType = Enum.ScaleType.Tile
+    topStuds.TileSize = UDim2.new(0, 50, 0, 50)
+    topStuds.ZIndex = 11
+    topStuds.Parent = topBar
+    
+    addStroke(topBar, 4)
+    
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -50, 1, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "Server Browser"
+    title.TextColor3 = Color3.fromRGB(255, 255, 255)
+    title.Font = Enum.Font.FredokaOne
+    title.TextScaled = true
+    title.ZIndex = 12
+    title.Parent = topBar
+    
+    local titleConstraint = Instance.new("UITextSizeConstraint")
+    titleConstraint.MaxTextSize = 28
+    titleConstraint.MinTextSize = 8
+    titleConstraint.Parent = title
+    
+    local titlePadding = Instance.new("UIPadding")
+    titlePadding.PaddingTop = UDim.new(0, 8)
+    titlePadding.PaddingBottom = UDim.new(0, 8)
+    titlePadding.Parent = title
+    
+    addStroke(title, 3)
+    
+    local closeButton = Instance.new("TextButton")
+    closeButton.Size = UDim2.new(0, 50, 1, 0)
+    closeButton.Position = UDim2.new(1, -50, 0, 0)
+    closeButton.BackgroundColor3 = Color3.fromRGB(210, 25, 25)
+    closeButton.BorderSizePixel = 0
+    closeButton.Text = "X"
+    closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    closeButton.Font = Enum.Font.FredokaOne
+    closeButton.TextSize = 24
+    closeButton.ZIndex = 13
+    closeButton.Parent = topBar
+    
+    local closeBorder = addStroke(closeButton, 4)
+    closeBorder.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    
+    local closeTextStroke = Instance.new("UIStroke")
+    closeTextStroke.Thickness = 3
+    closeTextStroke.Color = Color3.new(0, 0, 0)
+    closeTextStroke.Parent = closeButton
+    
+    closeButton.Activated:Connect(function()
+        local now = os.clock()
+        
+        if now - lastToggle < 0.25 then
+            return
+        end
+        
+        lastToggle = now
+        main.Visible = false
+    end)
+    
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Name = "ServerScroll"
+    scroll.Size = UDim2.new(1, 0, 1, -50)
+    scroll.Position = UDim2.new(0, 0, 0, 50)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 8
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(100, 100, 100)
+    scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    scroll.ScrollingEnabled = true
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.None
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.ElasticBehavior = Enum.ElasticBehavior.Always
+    scroll.Active = true
+    scroll.ZIndex = 3
+    scroll.Parent = main
+    
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 15)
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = scroll
+    
+    local padding = Instance.new("UIPadding")
+    padding.PaddingTop = UDim.new(0, 25)
+    padding.PaddingBottom = UDim.new(0, 30)
+    padding.PaddingLeft = UDim.new(0, 5)
+    padding.PaddingRight = UDim.new(0, 15)
+    padding.Parent = scroll
+    
+    local controls = Instance.new("Frame")
+    controls.Size = UDim2.new(0.94, 0, 0, 65)
+    controls.BackgroundTransparency = 1
+    controls.LayoutOrder = 1
+    controls.ZIndex = 5
+    controls.Parent = scroll
+    
+    local dropdown = Instance.new("Frame")
+    dropdown.Size = UDim2.new(0, 200, 0, 38)
+    dropdown.Position = UDim2.new(0.5, -126, 0.5, 0)
+    dropdown.AnchorPoint = Vector2.new(0, 0.5)
+    dropdown.BackgroundTransparency = 1
+    dropdown.ZIndex = 7
+    dropdown.Parent = controls
+    
+    local dropdownButton = createButton(
+    dropdown,
+    "Highest Players  v",
+    UDim2.new(1, 0, 1, 0),
+    UDim2.new(0, 0, 0, 0),
+    Color3.fromRGB(15, 15, 15)
+    )
+    
+    dropdownButton.TextSize = 15
+    dropdownButton.TextXAlignment = Enum.TextXAlignment.Center
+    dropdownButton.ZIndex = 8
+    
+    local dropdownOptions = Instance.new("Frame")
+    dropdownOptions.Size = UDim2.new(1, 0, 0, 88)
+    dropdownOptions.Position = UDim2.new(0, 0, 1, 5)
+    dropdownOptions.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+    dropdownOptions.BorderSizePixel = 0
+    dropdownOptions.Visible = false
+    dropdownOptions.ZIndex = 20
+    dropdownOptions.Parent = dropdown
+    
+    addCorner(dropdownOptions, 6)
+    addStroke(dropdownOptions, 2)
+    
+    local highestButton = createButton(
+    dropdownOptions,
+    "Highest Players",
+    UDim2.new(1, -8, 0, 36),
+    UDim2.new(0, 4, 0, 4),
+    Color3.fromRGB(40, 150, 55)
+    )
+    
+    highestButton.ZIndex = 21
+    highestButton.TextSize = 14
+    
+    local lowestButton = createButton(
+    dropdownOptions,
+    "Lowest Players",
+    UDim2.new(1, -8, 0, 36),
+    UDim2.new(0, 4, 0, 47),
+    Color3.fromRGB(45, 45, 45)
+    )
+    
+    lowestButton.ZIndex = 21
+    lowestButton.TextSize = 14
+    
+    
+    local refreshButton = Instance.new("ImageButton")
+    refreshButton.Size = UDim2.new(0, 42, 0, 38)
+    refreshButton.AnchorPoint = Vector2.new(0, 0.5)
+    refreshButton.Position = UDim2.new(0.5, 84, 0.5, 0)
+    refreshButton.BackgroundColor3 = Color3.fromRGB(40, 200, 40)
+    refreshButton.BorderSizePixel = 0
+    refreshButton.Image = refreshIconId
+    refreshButton.ImageColor3 = Color3.fromRGB(255, 255, 255)
+    refreshButton.ScaleType = Enum.ScaleType.Fit
+    refreshButton.ZIndex = 8
+    refreshButton.Parent = controls
+    
+    addCorner(refreshButton, 6)
+    addStroke(refreshButton, 2)
+    
+    local serverList = Instance.new("Frame")
+    serverList.Name = "ServerList"
+    serverList.Size = UDim2.new(1, 0, 0, 0)
+    serverList.BackgroundTransparency = 1
+    serverList.LayoutOrder = 2
+    serverList.Parent = scroll
+    
+    local serverLayout = Instance.new("UIListLayout")
+    serverLayout.Padding = UDim.new(0, 12)
+    serverLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    serverLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    serverLayout.Parent = serverList
+    
+    local function updateServerListSize()
+        serverList.Size = UDim2.new(1, 0, 0, serverLayout.AbsoluteContentSize.Y)
+    end
+    
+    local function updateScrollCanvas()
+        scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 55)
+    end
+    
+    serverLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        updateServerListSize()
+        updateScrollCanvas()
+    end)
+    
+    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateScrollCanvas)
+    
+    updateServerListSize()
+    updateScrollCanvas()
+    
+    local function updateSort(newOrder)
+        sortOrder = newOrder
+        dropdownButton.Text = newOrder == "Highest"
+        and "Highest Players  v"
+        or "Lowest Players  v"
+        
+        highestButton.BackgroundColor3 = newOrder == "Highest"
+        and Color3.fromRGB(40, 150, 55)
+        or Color3.fromRGB(45, 45, 45)
+        
+        lowestButton.BackgroundColor3 = newOrder == "Lowest"
+        and Color3.fromRGB(40, 150, 55)
+        or Color3.fromRGB(45, 45, 45)
+        
+        dropdownOptions.Visible = false
+        
+        refreshServers(
+        serverList,
+        refreshButton
+        )
+    end
+    
+    dropdownButton.Activated:Connect(function()
+        dropdownOptions.Visible = not dropdownOptions.Visible
+    end)
+    
+    highestButton.Activated:Connect(function()
+        updateSort("Highest")
+    end)
+    
+    lowestButton.Activated:Connect(function()
+        updateSort("Lowest")
+    end)
+    
+    refreshButton.Activated:Connect(function()
+        if not startRefreshDebounce(refreshButton) then
+            return
+        end
+        
+        dropdownOptions.Visible = false
+        
+        refreshServers(
+        serverList,
+        refreshButton
+        )
+    end)
+    
+    main:GetPropertyChangedSignal("Visible"):Connect(function()
+        if main.Visible then
+            dropdownOptions.Visible = false
+            
+            refreshServers(
+            serverList,
+            refreshButton
+            )
+        else
+            dropdownOptions.Visible = false
+        end
+    end)
+    
+    return main
+end
+
+local function createUI()
+    local touchDisplayOrder = getTouchGuiDisplayOrder()
+    
+    if touchDisplayOrder then
+        screenGui.DisplayOrder = touchDisplayOrder - 1
+    end
+    
+    local uiScale = Instance.new("UIScale")
+    uiScale.Parent = screenGui
+    
+    local safeFrame = Instance.new("Frame")
+    safeFrame.Name = "SafeFrame"
+    safeFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+    safeFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+    safeFrame.BackgroundTransparency = 1
+    safeFrame.Parent = screenGui
+    
+    local function update()
+        camera = workspace.CurrentCamera
+        
+        if not camera then
+            return
+        end
+        
+        local viewport = camera.ViewportSize
+        
+        if viewport.X <= 0 or viewport.Y <= 0 then
+            return
+        end
+        
+        local scale = math.min(
+        viewport.X / 1920,
+        viewport.Y / 1080
+        )
+        
+        uiScale.Scale = scale
+        
+        safeFrame.Size = UDim2.new(
+        0,
+        viewport.X / scale,
+        0,
+        viewport.Y / scale
+        )
+    end
+    
+    camera:GetPropertyChangedSignal("ViewportSize"):Connect(update)
+    
+    update()
+    
+    local sideContainer = Instance.new("Frame")
+    sideContainer.AnchorPoint = Vector2.new(1, 0.5)
+    sideContainer.Position = UDim2.new(1, -38, 0.5, 0)
+    sideContainer.Size = UDim2.new(0, 96, 0, 96)
+    sideContainer.BackgroundTransparency = 1
+    sideContainer.Parent = safeFrame
+    
+    local browserButton = Instance.new("ImageButton")
+    browserButton.Size = UDim2.new(0, 96, 0, 96)
+    browserButton.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+    browserButton.Image = studTextureId
+    browserButton.ImageColor3 = Color3.fromRGB(60, 60, 60)
+    browserButton.ScaleType = Enum.ScaleType.Tile
+    browserButton.TileSize = UDim2.new(0, 48, 0, 48)
+    browserButton.Parent = sideContainer
+    
+    local aspect = Instance.new("UIAspectRatioConstraint")
+    aspect.AspectRatio = 1
+    aspect.Parent = browserButton
+    
+    addCorner(browserButton, 19)
+    addStroke(browserButton, 4)
+    
+    local icon = Instance.new("ImageLabel")
+    icon.AnchorPoint = Vector2.new(0.5, 0.5)
+    icon.Position = UDim2.new(0.5, 0, 0.5, 0)
+    icon.Size = UDim2.new(0.65, 0, 0.65, 0)
+    icon.BackgroundTransparency = 1
+    icon.Image = browserIconId
+    icon.Parent = browserButton
+    
+    local browserFrame = buildBrowserUI(safeFrame)
+    
+    browserButton.Activated:Connect(function()
+        local now = os.clock()
+        
+        if now - lastToggle < 0.5 then
+            return
+        end
+        
+        lastToggle = now
+        browserFrame.Visible = not browserFrame.Visible
+    end)
+end
+
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+
+humanoid.Died:Connect(function()
+    if screenGui and screenGui.Parent then
+        screenGui:Destroy()
+    end
+end)
+
+createUI()
