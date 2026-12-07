@@ -1,0 +1,204 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MemoryStoreService = game:GetService("MemoryStoreService")
+local TeleportService = game:GetService("TeleportService")
+
+local serverBrowserFolder = ReplicatedStorage:FindFirstChild("ServerBrowser")
+
+if not serverBrowserFolder then
+    serverBrowserFolder = Instance.new("Folder")
+    serverBrowserFolder.Name = "ServerBrowser"
+    serverBrowserFolder.Parent = ReplicatedStorage
+elseif not serverBrowserFolder:IsA("Folder") then
+    error("ReplicatedStorage.ServerBrowser must be a Folder")
+end
+
+local function getRemoteFunction(name)
+    local remote = serverBrowserFolder:FindFirstChild(name)
+    
+    if not remote then
+        remote = Instance.new("RemoteFunction")
+        remote.Name = name
+        remote.Parent = serverBrowserFolder
+    elseif not remote:IsA("RemoteFunction") then
+        error("ServerBrowser." .. name .. " must be a RemoteFunction")
+    end
+    
+    return remote
+end
+
+local GetServers = getRemoteFunction("GetServers")
+local JoinServer = getRemoteFunction("JoinServer")
+
+local ServerMap = MemoryStoreService:GetSortedMap("ServerBrowser_PublicServers_v1")
+
+local SERVER_TTL = 40
+local UPDATE_INTERVAL = 12
+local MAX_SERVERS = 100
+
+local refreshCooldowns = {}
+local joinCooldowns = {}
+
+local function publishServer()
+    if game.JobId == "" then
+        return false
+    end
+    
+    local serverData = {
+    placeId = game.PlaceId,
+    players = #Players:GetPlayers(),
+    maxPlayers = Players.MaxPlayers
+    }
+    
+    return pcall(function()
+        ServerMap:SetAsync(
+        game.JobId,
+        serverData,
+        SERVER_TTL,
+        serverData.players
+        )
+    end)
+end
+
+local function removeServer()
+    if game.JobId == "" then
+        return
+    end
+    
+    pcall(function()
+        ServerMap:RemoveAsync(game.JobId)
+    end)
+end
+
+Players.PlayerAdded:Connect(function()
+    task.defer(publishServer)
+end)
+
+Players.PlayerRemoving:Connect(function()
+    if #Players:GetPlayers() <= 1 then
+        removeServer()
+    else
+        task.defer(publishServer)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        publishServer()
+        task.wait(UPDATE_INTERVAL)
+    end
+end)
+
+GetServers.OnServerInvoke = function(player, sortOrder)
+    if sortOrder ~= "Highest" and sortOrder ~= "Lowest" then
+        return false, "Invalid sorting option."
+    end
+    
+    local now = os.clock()
+    
+    if refreshCooldowns[player] and now - refreshCooldowns[player] < 2 then
+        return false, "Please wait before refreshing."
+    end
+    
+    refreshCooldowns[player] = now
+    
+    if not publishServer() then
+        return false, "Server list is temporarily unavailable."
+    end
+    
+    local direction = sortOrder == "Highest"
+    and Enum.SortDirection.Descending
+    or Enum.SortDirection.Ascending
+    
+    local success, result = pcall(function()
+        return ServerMap:GetRangeAsync(direction, MAX_SERVERS)
+    end)
+    
+    if not success then
+        return false, "Unable to retrieve servers. Try again."
+    end
+    
+    local servers = {}
+    
+    for _, item in ipairs(result) do
+        local data = item.value
+        
+        if type(data) == "table"
+            and data.placeId == game.PlaceId
+            and type(data.players) == "number"
+            and type(data.maxPlayers) == "number"
+            and data.players >= 0
+            and (data.players < data.maxPlayers or item.key == game.JobId) then
+            
+            table.insert(servers, {
+            id = item.key,
+            players = data.players,
+            maxPlayers = data.maxPlayers,
+            isCurrent = item.key == game.JobId
+            })
+        end
+    end
+    
+    return true, servers
+end
+
+JoinServer.OnServerInvoke = function(player, serverId)
+    if type(serverId) ~= "string"
+        or #serverId == 0
+        or #serverId > 100 then
+        return false, "Invalid server."
+    end
+    
+    local isCurrentServer = serverId == game.JobId
+    local now = os.clock()
+    
+    if joinCooldowns[player] and now - joinCooldowns[player] < 3 then
+        return false, "Please wait before joining again."
+    end
+    
+    joinCooldowns[player] = now
+    
+    if not isCurrentServer then
+        local success, data = pcall(function()
+            return ServerMap:GetAsync(serverId)
+        end)
+        
+        if not success or type(data) ~= "table" then
+            return false, "This server is no longer available."
+        end
+        
+        if data.placeId ~= game.PlaceId then
+            return false, "Invalid server destination."
+        end
+        
+        if type(data.players) ~= "number"
+            or type(data.maxPlayers) ~= "number"
+            or data.players >= data.maxPlayers then
+            return false, "This server is full."
+        end
+    end
+    
+    local teleportOptions = Instance.new("TeleportOptions")
+    teleportOptions.ServerInstanceId = serverId
+    
+    local teleportSuccess = pcall(function()
+        TeleportService:TeleportAsync(
+        game.PlaceId,
+        {player},
+        teleportOptions
+        )
+    end)
+    
+    if not teleportSuccess then
+        return false, "Teleport failed. Please try again."
+    end
+    
+    return true, isCurrentServer and "Rejoining current server..." or "Joining server..."
+end
+
+Players.PlayerRemoving:Connect(function(player)
+    refreshCooldowns[player] = nil
+    joinCooldowns[player] = nil
+end)
+
+game:BindToClose(removeServer)
