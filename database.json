@@ -1166,13 +1166,13 @@
     "Server Browser ServerScript": {
       "title": "Server Browser ServerScript",
       "displayTitle": "Server Browser ServerScript",
-      "visibility": "UNLISTED",
+      "visibility": "PUBLIC",
       "description": "",
       "expiration": null,
       "filename": "server-browser-serverscript.txt",
       "size": 5473,
       "created": "2026-12-07T10:25:06.459Z",
-      "updated": "2026-12-07T10:25:06.459Z"
+      "updated": "2026-12-08T16:28:32.638Z"
     },
     "Server Browser LocalScript": {
       "title": "Server Browser LocalScript",
