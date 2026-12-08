@@ -1177,13 +1177,13 @@
     "Server Browser LocalScript": {
       "title": "Server Browser LocalScript",
       "displayTitle": "Server Browser LocalScript",
-      "visibility": "UNLISTED",
+      "visibility": "PUBLIC",
       "description": "",
       "expiration": null,
       "filename": "server-browser-localscript.txt",
       "size": 18307,
       "created": "2026-12-07T10:25:48.112Z",
-      "updated": "2026-12-07T10:25:48.112Z"
+      "updated": "2026-12-08T16:28:46.898Z"
     }
   },
   "bots": {
